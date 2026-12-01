@@ -3,7 +3,7 @@
 </p>
 
 > [!TIP]
-> **Saga 3 is here!** i18n, incremental builds, and more. See the [migration guide](https://getsaga.dev/docs/migrate/) for what's new.
+> **Saga 4 is here!** See the [migration guide](https://getsaga.dev/docs/migrate-4/) for what's new.
 
 A code-first static site generator in Swift. No config files, no implicit behavior, no magic conventions.
 
@@ -190,6 +190,7 @@ Saga requires Swift 6.0+ and runs on macOS 14+ and Linux.
 - [rychillie.pages.dev](https://rychillie.pages.dev) ([source](https://github.com/Rychillie/Rychillie-Swift))
 - [ios-blueprint.vercel.app](https://ios-blueprint.vercel.app/) ([source](https://github.com/luizmellodev/Blueprint/tree/main/Website))
 - [inspired.software](https://inspired.software/) ([source](https://github.com/inspired-software/inspired-software.github.io))
+- [den.io](https://den.io)
 
 Is your website built with Saga? Send a pull request to add it to the list!
 

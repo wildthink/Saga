@@ -34,10 +34,28 @@ extension Saga {
     files.filter { !handledPaths.contains($0.path) }
   }
 
-  /// Unhandled files grouped by their relative parent folder.
-  func resourcesByFolder() -> [Path: [Path]] {
-    unhandledFiles.reduce(into: [Path: [Path]]()) { into, file in
-      into[file.relativePath.parent(), default: []].append(file.path)
+  /// Every unhandled file as a ``Resource``, sorted by path.
+  func makeResources() -> [Resource] {
+    unhandledFiles
+      .sorted { $0.relativePath.string < $1.relativePath.string }
+      .map { file in
+        Resource(
+          absoluteSource: file.path,
+          relativeSource: file.relativePath,
+          relativeDestination: i18nOutputPath(for: file.relativePath)
+        )
+      }
+  }
+
+  /// Set ``Item/resources`` on every item that comes from the input folder.
+  /// An item read from a file gets the files next to it. A nested parent without an index file
+  /// stands for its folder, so it gets the files inside that folder.
+  func attachResources() {
+    let resourcesByFolder = Dictionary(grouping: resources) { $0.relativeSource.parent() }
+    let inputFiles = Set(files.map(\.relativePath))
+    for item in allItems where !item.relativeSource.string.isEmpty {
+      let folder = inputFiles.contains(item.relativeSource) ? item.relativeSource.parent() : item.relativeSource
+      item.resources = resourcesByFolder[folder] ?? []
     }
   }
 
@@ -156,7 +174,13 @@ extension Saga {
             // Override the output path if a slug is specified in frontmatter
             if let slug = partial.frontmatter?["slug"] {
               let parent = file.relativePath.parent()
-              let slugPath = parent + Path(slug.slugified + "." + (file.relativePath.extension ?? "md"))
+              // An index file in its own subfolder gets its URL from that folder, so the slug replaces the folder name.
+              // Index files directly in the step's folder (or the input root) have no such folder.
+              let isSubfolderIndex = file.relativePath.lastComponentWithoutExtension.slugified == "index"
+                && ![folder?.string ?? "", "."].contains(parent.string)
+              let slugPath = isSubfolderIndex
+                ? parent.parent() + Path(slug.slugified) + Path(file.relativePath.lastComponent)
+                : parent + Path(slug.slugified + "." + (file.relativePath.extension ?? "md"))
               item.relativeDestination = slugPath.makeOutputPath(itemWriteMode: itemWriteMode)
             }
 

@@ -19,7 +19,6 @@ struct ArticleMetadata: Metadata {
 
 struct AppMetadata: Metadata {
   let url: URL?
-  let images: [String]?
 }
 
 struct MusicVideoMetadata: Metadata {
@@ -177,7 +176,7 @@ try await Saga(input: "content", output: "deploy")
   )
 
   // All the remaining markdown files will be parsed to html,
-  // using the default EmptyMetadata as the Item's metadata type.
+  // using EmptyMetadata as the Item's metadata type.
   .register(
     metadata: EmptyMetadata.self,
     readers: [.parsleyMarkdownReader],

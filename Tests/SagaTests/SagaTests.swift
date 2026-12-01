@@ -443,6 +443,59 @@ final class SagaTests: XCTestCase, @unchecked Sendable {
     XCTAssertTrue(finalWrittenPages.contains(WrittenPage(destination: "root/output/fetched/index.html", content: "<p>two</p><p>one</p>")))
   }
 
+  func testFetchedItemsHaveNoResources() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["style.css"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        metadata: EmptyMetadata.self,
+        fetch: { [Item(title: "Fetched", metadata: EmptyMetadata())] },
+        writers: []
+      )
+      .run()
+
+    XCTAssertEqual(saga.allItems.count, 1)
+    XCTAssertTrue(saga.allItems[0].resources.isEmpty)
+  }
+
+  func testItemResources() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["articles/foo/index.md", "articles/foo/cover.jpg", "articles/bar.md", "articles/chart.png", "style.css"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(folder: "articles", metadata: EmptyMetadata.self, readers: [.mock(frontmatter: [:])])
+      .run()
+
+    let urls = Dictionary(uniqueKeysWithValues: saga.allItems.map { ($0.relativeSource.string, $0.resources.map(\.url)) })
+    XCTAssertEqual(urls, [
+      "articles/foo/index.md": ["/articles/foo/cover.jpg"],
+      "articles/bar.md": ["/articles/chart.png"],
+    ])
+  }
+
+  func testResourceURLIsVisibleToReflection() {
+    let resource = Resource(absoluteSource: "root/input/apps/lastfm/1.jpg", relativeSource: "apps/lastfm/1.jpg", relativeDestination: "apps/lastfm/1.jpg")
+
+    // Stencil reads properties through reflection, which only sees stored properties
+    let url = Mirror(reflecting: resource).children.first { $0.label == "url" }?.value as? String
+    XCTAssertEqual(url, "/apps/lastfm/1.jpg")
+  }
+
+  func testItemResourcesAreSortedByPath() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["apps/lastfm/index.md", "apps/lastfm/lastfm_2.jpg", "apps/lastfm/lastfm_1.jpg"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(folder: "apps", metadata: EmptyMetadata.self, readers: [.mock(frontmatter: [:])])
+      .run()
+
+    XCTAssertEqual(saga.allItems.first?.resources.map(\.url), ["/apps/lastfm/lastfm_1.jpg", "/apps/lastfm/lastfm_2.jpg"])
+  }
+
   func testRegisterFetchWithoutSorting() async throws {
     let writtenPages = Recorder<WrittenPage>()
 
@@ -673,6 +726,26 @@ final class SagaTests: XCTestCase, @unchecked Sendable {
       .run()
   }
 
+  func testHashUnknownFileLogsOneWarning() async throws {
+    let logs = Recorder<String>()
+
+    var mock = FileIO.mock
+    mock.log = logs.append
+
+    try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: [:])],
+        writers: [
+          .itemWriter { _ in Saga.hashed("/nonexistent.css") },
+        ]
+      )
+      .run()
+
+    // Both test.md and test2.md hash the same unknown path, but the warning is logged once
+    XCTAssertEqual(logs.values.filter { $0.contains("/nonexistent.css") }.count, 1)
+  }
+
   func testPostProcess() async throws {
     let writtenPages = Recorder<WrittenPage>()
 
@@ -852,6 +925,43 @@ final class SagaTests: XCTestCase, @unchecked Sendable {
 
     // Pages without a backing item (like list pages) pass the filter's guard and are included
     XCTAssertTrue(content.contains("<loc>https://example.com/articles/list.html</loc>"))
+  }
+
+  func testSlugOnIndexFileReplacesFolderName() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["articles/hello-world/index.md"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(folder: "articles", metadata: EmptyMetadata.self, readers: [.mock(frontmatter: ["slug": "hallo-wereld"])])
+      .run()
+
+    XCTAssertEqual(saga.allItems.first?.relativeDestination, "articles/hallo-wereld/index.html")
+  }
+
+  func testSlugOnCapitalizedIndexFileReplacesFolderName() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["articles/hello-world/Index.md"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(folder: "articles", metadata: EmptyMetadata.self, readers: [.mock(frontmatter: ["slug": "hallo-wereld"])])
+      .run()
+
+    XCTAssertEqual(saga.allItems.first?.relativeDestination, "articles/hallo-wereld/index.html")
+  }
+
+  func testSlugOnRootIndexFile() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["index.md"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(metadata: EmptyMetadata.self, readers: [.mock(frontmatter: ["slug": "home"])])
+      .run()
+
+    // The input root isn't part of the item's own URL, so there's no folder name to replace
+    XCTAssertEqual(saga.allItems.first?.relativeDestination, "home/index.html")
   }
 
   func testSlugFrontmatterSetsDestination() async throws {

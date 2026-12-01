@@ -328,6 +328,33 @@ final class I18nTests: XCTestCase, @unchecked Sendable {
     XCTAssertFalse(between.contains("xhtml:link"))
   }
 
+  func testI18nSlugOnIndexFileWithLocalizedOutputFolder() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["nl/articles/hello-world/index.md"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en", localizedOutputFolders: ["articles": ["nl": "artikelen"]])
+      .register(folder: "articles", metadata: EmptyMetadata.self, readers: [.mock(frontmatter: ["date": "2025-01-01", "slug": "hallo-wereld"])])
+      .run()
+
+    XCTAssertEqual(saga.allItems.first?.relativeDestination, "nl/artikelen/hallo-wereld/index.html")
+  }
+
+  func testI18nSlugOnLocaleRootIndexFile() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["nl/index.md"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en")
+      .register(metadata: EmptyMetadata.self, readers: [.mock(frontmatter: ["date": "2025-01-01", "slug": "home"])])
+      .run()
+
+    // The locale folder isn't part of the item's own URL, so the slug must not replace it
+    XCTAssertEqual(saga.allItems.first?.relativeDestination, "nl/home/index.html")
+  }
+
   func testI18nSlugWithLocalizedOutputFolder() async throws {
     let writtenPages = Recorder<WrittenPage>()
 
@@ -413,6 +440,74 @@ final class I18nTests: XCTestCase, @unchecked Sendable {
 
     // Files outside locale folders are unaffected
     XCTAssertTrue(finalCopied.contains(where: { $0.destination == "root/output/static/style.css" }))
+  }
+
+  func testI18nHashedUsesOutputPaths() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let copiedFiles = Recorder<CopiedFile>()
+
+    var mock = FileIO.mock
+    mock.findFiles = { _ in
+      [
+        "en/articles/hello.md",
+        "en/articles/chart.png",
+        "nl/articles/hello.md",
+        "nl/articles/chart.png",
+      ]
+    }
+    mock.write = writtenPages.record
+    mock.copy = copiedFiles.record
+    // read returns fixed content so the hash is deterministic
+    mock.read = { _ in Data("hello".utf8) }
+
+    _ = try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en", localizedOutputFolders: ["articles": ["nl": "artikelen"]])
+      .register(
+        folder: "articles",
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: ["date": "2025-01-01"])],
+        writers: [
+          .itemWriter { context in
+            context.item.resources.map { Saga.hashed($0.url) }.joined()
+          },
+        ]
+      )
+      .run()
+
+    // The hash of "hello" via MD5 starts with 5d41402a
+    let contents = writtenPages.values.map(\.content)
+    XCTAssertTrue(contents.contains("/articles/chart-5d41402a.png"))
+    XCTAssertTrue(contents.contains("/nl/artikelen/chart-5d41402a.png"))
+
+    let destinations = copiedFiles.values.map(\.destination)
+    XCTAssertTrue(destinations.contains("root/output/articles/chart-5d41402a.png"))
+    XCTAssertTrue(destinations.contains("root/output/nl/artikelen/chart-5d41402a.png"))
+  }
+
+  func testI18nResourcesUseLocalizedOutputFolder() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in
+      [
+        "en/articles/hello.md",
+        "en/articles/chart.png",
+        "nl/articles/hello.md",
+        "nl/articles/chart.png",
+        "static/style.css",
+      ]
+    }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en", localizedOutputFolders: ["articles": ["nl": "artikelen"]])
+      .register(
+        folder: "articles",
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: ["date": "2025-01-01"])]
+      )
+      .run()
+
+    let urls = saga.allItems.flatMap(\.resources).map(\.url).sorted()
+    XCTAssertEqual(urls, ["/articles/chart.png", "/nl/artikelen/chart.png"])
   }
 
   func testI18nWithNested() async throws {

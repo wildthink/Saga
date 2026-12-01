@@ -14,6 +14,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
     try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "folder",
+        metadata: EmptyMetadata.self,
         nested: { nested in
           nested.register(
             metadata: EmptyMetadata.self,
@@ -65,6 +66,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
     let saga = try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "folder",
+        metadata: EmptyMetadata.self,
         writers: [
           .listWriter { context in
             context.items.map { item in
@@ -106,6 +108,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
     try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "folder",
+        metadata: EmptyMetadata.self,
         itemProcessor: { item in
           item.title = item.title.uppercased()
         },
@@ -129,6 +132,29 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
 
     let listPage = writtenPages.values.first(where: { $0.destination == "root/output/folder/index.html" })
     XCTAssertEqual(listPage?.content, "SUB1")
+  }
+
+  func testNestedFakeParentResources() async throws {
+    var mock = FileIO.mock
+    mock.findFiles = { _ in ["folder/sub1/a.md", "folder/sub1/photo.jpg", "folder/cover.jpg"] }
+    mock.write = { _, _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        folder: "folder",
+        metadata: EmptyMetadata.self,
+        nested: { nested in
+          nested.register(metadata: EmptyMetadata.self, readers: [.mock(frontmatter: [:])])
+        }
+      )
+      .run()
+
+    // The parent stands for the folder itself, so it gets that folder's files, like its children do
+    let urls = Dictionary(uniqueKeysWithValues: saga.allItems.map { ($0.relativeSource.string, $0.resources.map(\.url)) })
+    XCTAssertEqual(urls, [
+      "folder/sub1": ["/folder/sub1/photo.jpg"],
+      "folder/sub1/a.md": ["/folder/sub1/photo.jpg"],
+    ])
   }
 
   func testNestedDifferentReaders() async throws {
@@ -194,6 +220,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
     let saga = try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "folder",
+        metadata: EmptyMetadata.self,
         writers: [],
         nested: { nested in
           nested.register(
@@ -235,6 +262,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
     let saga = try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "courses",
+        metadata: EmptyMetadata.self,
         writers: [
           .listWriter { context in
             // Outer: list of courses (math, science)
@@ -244,6 +272,7 @@ final class NestedTests: XCTestCase, @unchecked Sendable {
         nested: { nested in
           nested.register(
             // Middle level: topics (algebra, calculus, physics)
+            metadata: EmptyMetadata.self,
             writers: [
               .listWriter { context in
                 context.items.map { "\($0.title):\($0.children.count)" }.joined(separator: ",")

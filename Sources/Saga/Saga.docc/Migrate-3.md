@@ -14,7 +14,7 @@ Saga 3 brings faster builds, a smarter dev server, and first-class international
 
 > Important: These changes will require updates to your code.
 
-* **CLI flags removed**. The `--watch`, `--output`, and `--ignore` flags are gone from `saga dev`. Use ``Saga/ignore(_:)`` in code instead.
+* **CLI flags removed**. The `--watch`, `--output`, and `--ignore` flags are gone from `saga dev`. Use ``Saga/ignoreChanges(_:)`` in code instead.
 * **Pre/post pipeline code must move to hooks**. Code that ran before or after your pipeline must be wrapped in ``Saga/beforeRead(_:)`` and ``Saga/afterWrite(_:)``, since the pipeline now runs multiple times during `saga dev`.
 
 
@@ -59,7 +59,7 @@ $ swift package experimental-install
 
 The `--watch`, `--output`, and `--ignore` flags have been removed from `saga dev`. Saga itself now handles file watching and uses the input and output folders automatically.
 
-If you were using `--ignore`, use ``Saga/ignore(_:)`` in your Swift code instead:
+If you were using `--ignore`, use ``Saga/ignoreChanges(_:)`` in your Swift code instead:
 
 ```swift
 // Before (saga-cli 1.x)

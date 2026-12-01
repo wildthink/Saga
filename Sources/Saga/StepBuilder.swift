@@ -7,8 +7,7 @@ private func discoverSubfolders(under folder: Path, from files: [(path: Path, re
   return Set(
     files.compactMap { file -> Path? in
       let components = file.relativePath.components
-      guard components.count > depth + 1 else { return nil }
-      guard Array(components.prefix(depth)) == folder.components else { return nil }
+      guard components.count > depth + 1, Array(components.prefix(depth)) == folder.components else { return nil }
       return folder + Path(components[depth])
     }
   )
@@ -51,7 +50,6 @@ private func executeWriters<M: Metadata>(
     outputRoot: saga.outputPath,
     outputPrefix: outputPrefix,
     write: { try saga.processedWrite($0, $1, item: $2) },
-    resourcesByFolder: saga.resourcesByFolder(),
     subfolder: subfolder,
     locale: locale,
     localeOutputPrefixes: localeOutputPrefixes
@@ -107,7 +105,7 @@ public class StepBuilder: @unchecked Sendable {
   ///
   /// - Parameters:
   ///   - folder: The folder (relative to `input`) to operate on. If `nil`, it operates on the `input` folder itself.
-  ///   - metadata: The metadata type used for the pipeline step. You can use ``EmptyMetadata`` if you don't need any custom metadata (which is the default value).
+  ///   - metadata: The metadata type used for the pipeline step. Use ``EmptyMetadata`` if you don't need any custom metadata.
   ///   - readers: The readers that will be used by this step.
   ///   - itemProcessor: A function to modify the generated ``Item`` as you see fit.
   ///   - filter: A filter to only include certain items from the input folder.
@@ -121,10 +119,7 @@ public class StepBuilder: @unchecked Sendable {
   @preconcurrency
   public func register<M: Metadata>(
     folder: Path? = nil,
-    // TODO for Saga 4: make `metadata:` required by removing the default. Using a default to infer `M`
-    // while it's also inferrable from other parameters will be an error in a future Swift language mode.
-    // Also update GettingStarted.md and the tests that leave out `metadata:`, and add a Migrate.md note.
-    metadata: M.Type = EmptyMetadata.self,
+    metadata: M.Type,
     readers: [Reader] = [],
     itemProcessor: (@Sendable (Item<M>) async -> Void)? = nil,
     filter: @escaping @Sendable (Item<M>) -> Bool = { _ in true },
@@ -280,7 +275,7 @@ public class StepBuilder: @unchecked Sendable {
   /// For a complete walkthrough, see <doc:FetchingFromAPIs>.
   ///
   /// - Parameters:
-  ///   - metadata: The metadata type used for the pipeline step. You can use ``EmptyMetadata`` if you don't need any custom metadata (which is the default value).
+  ///   - metadata: The metadata type used for the pipeline step. Use ``EmptyMetadata`` if you don't need any custom metadata.
   ///   - fetch: An async function that returns an array of items.
   ///   - cacheKey: The cache key for storing fetched items. Defaults to the metadata type name. Pass `nil` to disable caching.
   ///   - itemProcessor: A function to modify each fetched ``Item`` as you see fit.
@@ -290,10 +285,7 @@ public class StepBuilder: @unchecked Sendable {
   @discardableResult
   @preconcurrency
   public func register<M: Metadata>(
-    // TODO for Saga 4: make `metadata:` required by removing the default. Using a default to infer `M`
-    // while it's also inferrable from other parameters will be an error in a future Swift language mode.
-    // Also update GettingStarted.md and the tests that leave out `metadata:`, and add a Migrate.md note.
-    metadata: M.Type = EmptyMetadata.self,
+    metadata: M.Type,
     fetch: @escaping @Sendable () async throws -> [Item<M>],
     cacheKey: String? = String(describing: M.self),
     itemProcessor: (@Sendable (Item<M>) async -> Void)? = nil,
@@ -331,19 +323,6 @@ public class StepBuilder: @unchecked Sendable {
           outputPrefix: Path("")
         )
       }
-    ))
-
-    return self
-  }
-
-  /// Register a custom write-only step.
-  @discardableResult
-  @preconcurrency
-  @available(*, deprecated, message: "Use `afterRead(_:)` or `afterWrite(_:)` instead.")
-  public func register(write: @Sendable @escaping (Saga) async throws -> Void) -> Self {
-    steps.append(PipelineStep(
-      read: { _ in [] },
-      write: { saga in try await write(saga) }
     ))
 
     return self

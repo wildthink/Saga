@@ -53,6 +53,7 @@ func addExclamationToTitle(item: Item<EmptyMetadata>) async {
 
 try await Saga(input: "content", output: "deploy")
   .register(
+    metadata: EmptyMetadata.self,
     readers: [.parsleyMarkdownReader],
     itemProcessor: addExclamationToTitle,
     writers: [.itemWriter(swim(renderItem))]
@@ -81,6 +82,7 @@ Chain multiple processors with ``Saga/sequence(_:)``:
 
 ```swift
 .register(
+  metadata: ArticleMetadata.self,
   readers: [.parsleyMarkdownReader],
   itemProcessor: sequence(processShortcodes, fixDates, addReadingTime),
   writers: [.itemWriter(swim(renderItem))]
@@ -131,6 +133,41 @@ Not all content lives on disk. The ``StepBuilder/register(metadata:fetch:cacheKe
 When you have content organized into subfolders and want each subfolder processed independently, with its own scoped `items` array, `previous`/`next` navigation, and writers, use the `nested:` parameter. Each subfolder gets its own processing scope, so writers and navigation stay within that subfolder.
 
 > Tip: See <doc:PhotoGalleries> for a complete example building photo galleries with nested processing, album pages, and per-album navigation.
+
+
+## Item resources
+
+Unhandled files in the same folder as an item, such as images, are available as ``Item/resources``. Give each item its own folder to keep its files together, for example an app with its screenshots:
+
+```
+content/apps/
+├── lastfm/
+│   ├── index.md
+│   ├── screenshot-1.jpg
+│   └── screenshot-2.jpg
+└── tessa/
+    ├── index.md
+    └── screenshot.png
+```
+
+Any renderer that has the item can use its resources, including list pages:
+
+```swift
+func renderApps(context: ItemsRenderingContext<AppMetadata>) -> Node {
+  baseHtml(title: "Apps") {
+    context.items.map { app in
+      div {
+        h2 { app.title }
+        app.resources.map { resource in
+          img(src: resource.url)
+        }
+      }
+    }
+  }
+}
+```
+
+> Tip: Link with ``Resource/url`` rather than the file name: the page may not be in the same folder as the file, and with <doc:Internationalization> the output folder may be renamed.
 
 
 ## Cache-busting with Saga.hashed()
