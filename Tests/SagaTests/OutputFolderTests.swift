@@ -377,4 +377,55 @@ final class OutputFolderTests: XCTestCase, @unchecked Sendable {
     XCTAssertEqual(pages.first { $0.destination == "root/output/writing/tag/swift/index.html" }?.content, "/writing/hello/")
     XCTAssertEqual(pages.first { $0.destination == "root/output/nl/writing/tag/swift/index.html" }?.content, "/nl/writing/hello/")
   }
+
+  /// Items are already in the output folder when `itemProcessor` and sorting
+  /// see them, so anything derived from `url` or `relativeDestination` there
+  /// agrees with where the item is written.
+  func testItemProcessorAndSortingSeeTheOutputFolder() async throws {
+    let seen = Recorder<String>()
+    let mock = mockIO(files: ["articles/b.md", "articles/a.md"]) { _ in }
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        folder: "articles",
+        outputFolder: "writing",
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: [:])],
+        itemProcessor: { item in seen.append("processor:" + item.url) },
+        sorting: { lhs, rhs in
+          seen.append("sorting:" + lhs.url)
+          return lhs.url < rhs.url
+        },
+        writers: [.itemWriter { context in context.item.body }]
+      )
+      .run()
+
+    XCTAssertEqual(saga.allItems.map(\.url), ["/writing/a/", "/writing/b/"])
+    XCTAssertEqual(
+      Set(seen.values.filter { $0.hasPrefix("processor:") }),
+      ["processor:/writing/a/", "processor:/writing/b/"]
+    )
+    XCTAssertFalse(seen.values.contains { $0.contains("/articles/") }, "\(seen.values)")
+  }
+
+  /// With i18n on, `itemProcessor` also sees the item's locale and its
+  /// locale-prefixed output folder.
+  func testItemProcessorSeesLocaleAndOutputFolder() async throws {
+    let seen = Recorder<String>()
+    let mock = mockIO(files: ["en/articles/hello.md", "nl/articles/hello.md"]) { _ in }
+
+    try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en")
+      .register(
+        folder: "articles",
+        outputFolder: "writing",
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: ["date": "2025-01-01"])],
+        itemProcessor: { item in seen.append("\(item.locale ?? "none"):\(item.url)") },
+        writers: [.itemWriter { context in context.item.body }]
+      )
+      .run()
+
+    XCTAssertEqual(Set(seen.values), ["en:/writing/hello/", "nl:/nl/writing/hello/"])
+  }
 }

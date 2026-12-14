@@ -112,7 +112,8 @@ extension Saga {
     claimExcludedItems: Bool,
     itemWriteMode: ItemWriteMode,
     sorting: @escaping @Sendable (Item<M>, Item<M>) -> Bool,
-    cacheKey: String
+    cacheKey: String,
+    prepareItem: (@Sendable (Item<M>) -> Void)? = nil
   ) async throws -> [Item<M>] {
     // Filter to only files that match the folder (if any) and have a supported reader
     let relevant = unhandledFiles.filter { file in
@@ -183,6 +184,9 @@ extension Saga {
                 : parent + Path(slug.slugified + "." + (file.relativePath.extension ?? "md"))
               item.relativeDestination = slugPath.makeOutputPath(itemWriteMode: itemWriteMode)
             }
+
+            // Let the step place the item (locale, output folder) before anything looks at it
+            prepareItem?(item)
 
             // Process the Item if there's an itemProcessor
             if let itemProcessor {

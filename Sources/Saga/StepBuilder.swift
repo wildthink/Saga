@@ -262,16 +262,21 @@ public class StepBuilder: @unchecked Sendable {
           claimExcludedItems: claimExcludedItems,
           itemWriteMode: itemWriteMode,
           sorting: effectiveSorting,
-          cacheKey: "reader-\(locale ?? "")-\(steps.count)"
+          cacheKey: "reader-\(locale ?? "")-\(steps.count)",
+          prepareItem: { item in
+            item.locale = locale
+            // An item's destination comes from its source path, so it only lands under
+            // `outputPrefix` if it is moved there. This happens before `itemProcessor`
+            // and sorting, so they see the item where it is published.
+            if outputPrefix != readFolder {
+              reanchorItems([item], from: readFolder, to: outputPrefix)
+            }
+          }
         )
 
+        // Cached items come back as copies, which don't carry the locale
         if let locale {
           for item in items { item.locale = locale }
-        }
-        // An item's destination comes from its source path, so it only lands under
-        // `outputPrefix` if it is moved there.
-        if outputPrefix != readFolder {
-          reanchorItems(items, from: readFolder, to: outputPrefix)
         }
 
         return items
@@ -480,6 +485,14 @@ public class StepBuilder: @unchecked Sendable {
         for subFolderPath in subFolders {
           let readPath = locale.map { Path($0) + subFolderPath } ?? subFolderPath
 
+          // Place the parent item (locale, output folder) before `itemProcessor` sees it
+          let place: @Sendable (Item<M>) -> Void = { item in
+            item.locale = locale
+            if outputPrefix != readFolder {
+              reanchorItems([item], from: readFolder, to: outputPrefix)
+            }
+          }
+
           let parentItem: Item<M>
           if let readers {
             let readItems: [Item<M>] = try await saga.readItems(
@@ -490,10 +503,13 @@ public class StepBuilder: @unchecked Sendable {
               claimExcludedItems: claimExcludedItems,
               itemWriteMode: itemWriteMode,
               sorting: sorting,
-              cacheKey: cacheKey
+              cacheKey: cacheKey,
+              prepareItem: place
             )
             guard let first = readItems.first else { continue }
             parentItem = first
+            // Cached items come back as copies, which don't carry the locale
+            parentItem.locale = locale
           } else {
             parentItem = Item<M>(
               absoluteSource: saga.inputPath + readPath,
@@ -506,19 +522,13 @@ public class StepBuilder: @unchecked Sendable {
               lastModified: Date(),
               metadata: try M(from: makeMetadataDecoder(for: [:]))
             )
+            place(parentItem)
 
             if let itemProcessor {
               await itemProcessor(parentItem)
             }
 
             guard filter(parentItem) else { continue }
-          }
-
-          if let locale {
-            parentItem.locale = locale
-          }
-          if outputPrefix != readFolder {
-            reanchorItems([parentItem], from: readFolder, to: outputPrefix)
           }
 
           // Wire children: match by the read path (which includes locale prefix)
