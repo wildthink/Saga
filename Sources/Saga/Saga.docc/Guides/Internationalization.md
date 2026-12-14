@@ -101,6 +101,19 @@ This produces:
 
 Locales not in the map use the original folder name. You only need to specify the ones that differ.
 
+To rename a folder for every locale, pass `outputFolder:` to `register` instead. The locale prefix still applies on top of it:
+
+```swift
+.register(folder: "articles", outputFolder: "writing", …)
+```
+
+| Source | Output |
+|---|---|
+| `en/articles/hello.md` | `deploy/writing/hello/index.html` |
+| `nl/articles/hello.md` | `deploy/nl/writing/hello/index.html` |
+
+When both name the same folder, `outputFolder` wins over `localizedOutputFolders`. Nested substeps publish under the parent's output folder name in every locale.
+
 ## Translation linking
 
 Saga links translations automatically by matching source filenames. `en/articles/getting-started.md` and `nl/articles/getting-started.md` are translations of each other because they share the path `articles/getting-started.md` relative to their locale folder.
