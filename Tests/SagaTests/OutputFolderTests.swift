@@ -135,7 +135,7 @@ final class OutputFolderTests: XCTestCase, @unchecked Sendable {
     try await Saga(input: "input", output: "output", fileIO: mock)
       .register(
         folder: "articles",
-        outputFolder: "u/2f4mkqx",
+        outputFolder: "blog/archive",
         metadata: EmptyMetadata.self,
         readers: [.mock(frontmatter: [:])],
         writers: [
@@ -147,8 +147,8 @@ final class OutputFolderTests: XCTestCase, @unchecked Sendable {
 
     let written = queue.sync { writtenPages }.map(\.destination.string).sorted()
     XCTAssertEqual(written, [
-      "root/output/u/2f4mkqx/hello/index.html",
-      "root/output/u/2f4mkqx/index.html",
+      "root/output/blog/archive/hello/index.html",
+      "root/output/blog/archive/index.html",
     ])
   }
 
@@ -207,5 +207,174 @@ final class OutputFolderTests: XCTestCase, @unchecked Sendable {
     XCTAssertTrue(written.contains("root/output/writing/hello/index.html"))
     XCTAssertTrue(written.contains("root/output/nl/writing/hello/index.html"))
     XCTAssertFalse(written.contains(where: { $0.contains("artikelen") }))
+  }
+
+  /// A leading or trailing slash names the same folder. Without trimming,
+  /// `"/writing"` would be an absolute path and publish outside the output
+  /// folder, with `//writing/` URLs.
+  func testOutputFolderIgnoresSurroundingSlashes() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let mock = mockIO(files: ["articles/hello.md"], writing: writtenPages.append)
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        folder: "articles",
+        outputFolder: "/writing/",
+        metadata: EmptyMetadata.self,
+        readers: [.mock(frontmatter: [:])],
+        writers: [
+          .itemWriter { context in context.item.body },
+          .listWriter({ context in context.items.map(\.body).joined() }, output: "index.html"),
+        ]
+      )
+      .run()
+
+    let written = writtenPages.values.map(\.destination.string).sorted()
+    XCTAssertEqual(written, [
+      "root/output/writing/hello/index.html",
+      "root/output/writing/index.html",
+    ])
+    XCTAssertEqual(saga.allItems[0].url, "/writing/hello/")
+  }
+
+  /// Nested substeps publish under the parent's output folder, so the
+  /// parent's index and the children's pages stay in one tree.
+  func testNestedStepsFollowTheOutputFolder() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let mock = mockIO(files: ["albums/paris/a.md", "albums/rome/b.md"], writing: writtenPages.append)
+
+    let saga = try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        folder: "albums",
+        outputFolder: "photos",
+        metadata: EmptyMetadata.self,
+        writers: [
+          .itemWriter { context in context.item.children.map(\.url).joined(separator: ",") },
+          .listWriter({ context in context.items.map(\.url).joined(separator: ",") }, output: "index.html"),
+        ],
+        nested: { nested in
+          nested.register(
+            metadata: EmptyMetadata.self,
+            readers: [.mock(frontmatter: [:])],
+            writers: [.itemWriter { context in context.item.body }]
+          )
+        }
+      )
+      .run()
+
+    let pages = writtenPages.values
+    let written = pages.map(\.destination.string).sorted()
+    XCTAssertEqual(written, [
+      "root/output/photos/index.html",
+      "root/output/photos/paris/a/index.html",
+      "root/output/photos/paris/index.html",
+      "root/output/photos/rome/b/index.html",
+      "root/output/photos/rome/index.html",
+    ])
+    XCTAssertEqual(pages.first { $0.destination == "root/output/photos/index.html" }?.content, "/photos/paris/,/photos/rome/")
+    XCTAssertEqual(pages.first { $0.destination == "root/output/photos/paris/index.html" }?.content, "/photos/paris/a/")
+    XCTAssertEqual(Set(saga.allItems.map(\.relativeSource.string)), ["albums/paris/a.md", "albums/rome/b.md", "albums/paris", "albums/rome"])
+  }
+
+  /// A substep that names its own output folder gets it, relative to the
+  /// output root like any other.
+  func testNestedStepCanNameItsOwnOutputFolder() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let mock = mockIO(files: ["albums/paris/a.md"], writing: writtenPages.append)
+
+    try await Saga(input: "input", output: "output", fileIO: mock)
+      .register(
+        folder: "albums",
+        outputFolder: "photos",
+        metadata: EmptyMetadata.self,
+        nested: { nested in
+          nested.register(
+            outputFolder: "elsewhere",
+            metadata: EmptyMetadata.self,
+            readers: [.mock(frontmatter: [:])],
+            writers: [.itemWriter { context in context.item.body }]
+          )
+        }
+      )
+      .run()
+
+    XCTAssertEqual(writtenPages.values.map(\.destination.string), ["root/output/elsewhere/a/index.html"])
+  }
+
+  /// With i18n on, nested substeps follow the output folder in every locale.
+  func testNestedStepsFollowTheOutputFolderPerLocale() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let mock = mockIO(files: ["en/albums/paris/a.md", "nl/albums/paris/a.md"], writing: writtenPages.append)
+
+    try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en")
+      .register(
+        folder: "albums",
+        outputFolder: "photos",
+        metadata: EmptyMetadata.self,
+        writers: [.listWriter({ context in context.items.map(\.url).joined(separator: ",") }, output: "index.html")],
+        nested: { nested in
+          nested.register(
+            metadata: EmptyMetadata.self,
+            readers: [.mock(frontmatter: ["date": "2025-01-01"])],
+            writers: [.itemWriter { context in context.item.body }]
+          )
+        }
+      )
+      .run()
+
+    let pages = writtenPages.values
+    let written = pages.map(\.destination.string).sorted()
+    // The en/ pages are the default locale's redirects to its unprefixed URLs.
+    XCTAssertEqual(written, [
+      "root/output/en/photos/index.html",
+      "root/output/en/photos/paris/a/index.html",
+      "root/output/nl/photos/index.html",
+      "root/output/nl/photos/paris/a/index.html",
+      "root/output/photos/index.html",
+      "root/output/photos/paris/a/index.html",
+    ])
+    XCTAssertEqual(pages.first { $0.destination == "root/output/nl/photos/index.html" }?.content, "/nl/photos/paris/")
+  }
+
+  /// List and tag pages move with the items in every locale, and link to
+  /// the items where they were actually written.
+  func testListAndTagWritersFollowTheOutputFolderPerLocale() async throws {
+    let writtenPages = Recorder<WrittenPage>()
+    let mock = mockIO(files: ["en/articles/hello.md", "nl/articles/hello.md"], writing: writtenPages.append)
+
+    try await Saga(input: "input", output: "output", fileIO: mock)
+      .i18n(locales: ["en", "nl"], defaultLocale: "en")
+      .register(
+        folder: "articles",
+        outputFolder: "writing",
+        metadata: TaggedMetadata.self,
+        readers: [.mock(frontmatter: ["tags": "swift", "date": "2025-01-01"])],
+        writers: [
+          .itemWriter { context in context.item.body },
+          .listWriter({ context in context.items.map(\.url).joined(separator: ",") }, output: "index.html"),
+          .tagWriter({ context in context.items.map(\.url).joined(separator: ",") }, tags: \.metadata.tags),
+        ]
+      )
+      .run()
+
+    let pages = writtenPages.values
+    let written = pages.map(\.destination.string).sorted()
+    // The en/ pages are the default locale's redirects to its unprefixed URLs.
+    XCTAssertEqual(written, [
+      "root/output/en/writing/hello/index.html",
+      "root/output/en/writing/index.html",
+      "root/output/en/writing/tag/swift/index.html",
+      "root/output/nl/writing/hello/index.html",
+      "root/output/nl/writing/index.html",
+      "root/output/nl/writing/tag/swift/index.html",
+      "root/output/writing/hello/index.html",
+      "root/output/writing/index.html",
+      "root/output/writing/tag/swift/index.html",
+    ])
+    XCTAssertEqual(pages.first { $0.destination == "root/output/writing/index.html" }?.content, "/writing/hello/")
+    XCTAssertEqual(pages.first { $0.destination == "root/output/nl/writing/index.html" }?.content, "/nl/writing/hello/")
+    XCTAssertEqual(pages.first { $0.destination == "root/output/writing/tag/swift/index.html" }?.content, "/writing/hello/")
+    XCTAssertEqual(pages.first { $0.destination == "root/output/nl/writing/tag/swift/index.html" }?.content, "/nl/writing/hello/")
   }
 }

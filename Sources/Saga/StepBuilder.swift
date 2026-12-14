@@ -75,6 +75,9 @@ public class StepBuilder: @unchecked Sendable {
   var steps: [PipelineStep] = []
   var files: [(path: Path, relativePath: Path)]
   let workingPath: Path // relative to inputPath, without locale prefix
+  /// Where `workingPath` is published, relative to outputPath and without locale prefix.
+  /// Differs from `workingPath` when an enclosing step publishes under another name.
+  let outputWorkingPath: Path
 
   /// i18n configuration, or `nil` when i18n is not enabled.
   var i18nConfig: I18NConfig?
@@ -86,29 +89,37 @@ public class StepBuilder: @unchecked Sendable {
   init(
     files: [(path: Path, relativePath: Path)],
     workingPath: Path,
+    outputWorkingPath: Path? = nil,
     i18nConfig: I18NConfig? = nil,
     locale: SagaLocale? = nil
   ) {
     self.files = files
     self.workingPath = workingPath
+    self.outputWorkingPath = outputWorkingPath ?? workingPath
     self.i18nConfig = i18nConfig
     self.locale = locale
   }
 
-  /// Compute the output folder for a given locale and content folder,
-  /// using the mapping from ``I18NConfig/localizedOutputFolders``.
-  private func localizedOutputFolder(for locale: SagaLocale, contentFolder: Path) -> Path {
-    if let localized = i18nConfig?.localizedOutputFolders[contentFolder.string]?[locale] {
+  /// The folder (relative to outputPath, without locale prefix) a step publishes under:
+  /// `outputFolder` if the caller named one, then the localized folder name from
+  /// ``I18NConfig/localizedOutputFolders``, then the folder it reads from — moved under
+  /// whatever name an enclosing step publishes under.
+  private func publishedFolder(folder: Path?, outputFolder: Path?, locale: SagaLocale?) -> Path {
+    if let outputFolder {
+      return outputFolder
+    }
+    let contentFolder = workingPath + (folder ?? Path(""))
+    if let locale, let localized = i18nConfig?.localizedOutputFolders[contentFolder.string]?[locale] {
       return Path(localized)
     }
-    return contentFolder
+    return outputWorkingPath + (folder ?? Path(""))
   }
 
   /// Register a new pipeline step.
   ///
   /// - Parameters:
   ///   - folder: The folder (relative to `input`) to operate on. If `nil`, it operates on the `input` folder itself.
-  ///   - outputFolder: The folder (relative to `output`) to publish this step's items under. Defaults to `folder`, which is what you want unless the URLs should not match the content tree. Applies to this step only: nested substeps pass their own, the same way ``I18NConfig/localizedOutputFolders`` is keyed per folder. Takes precedence over `localizedOutputFolders` when both name the same folder.
+  ///   - outputFolder: The folder (relative to `output`) to publish this step's items under. Defaults to `folder`, which is what you want unless the URLs should not match the content tree. Leading and trailing slashes are ignored, so `"/writing"` means `"writing"`. Nested substeps publish under it too, unless they name an `outputFolder` of their own. Takes precedence over ``I18NConfig/localizedOutputFolders`` when both name the same folder.
   ///   - metadata: The metadata type used for the pipeline step. Use ``EmptyMetadata`` if you don't need any custom metadata.
   ///   - readers: The readers that will be used by this step.
   ///   - itemProcessor: A function to modify the generated ``Item`` as you see fit.
@@ -134,6 +145,10 @@ public class StepBuilder: @unchecked Sendable {
     writers: [Writer<M>] = [],
     nested: (@Sendable (StepBuilder) -> Void)? = nil
   ) -> Self {
+    // An output folder is always relative to the output root; a leading slash
+    // would otherwise make it an absolute path on disk.
+    let outputFolder = outputFolder.map { Path($0.string.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) }
+
     // For nested steps we default to sorting by filename, otherwise we default to sorting by date
     let effectiveSorting: @Sendable (Item<M>, Item<M>) -> Bool = switch (sorting, nested) {
       case (let s?, _): s
@@ -143,11 +158,9 @@ public class StepBuilder: @unchecked Sendable {
 
     // When i18n is configured and not yet locale-scoped, fan out into per-locale steps
     if let i18n = i18nConfig, locale == nil {
-      let effectiveFolder = workingPath + (folder ?? Path(""))
-
       // Compute output prefixes for all locales so writers can build translation links
       let allPrefixes = i18n.locales.reduce(into: [SagaLocale: Path]()) { into, locale in
-        let localizedFolder = outputFolder ?? localizedOutputFolder(for: locale, contentFolder: effectiveFolder)
+        let localizedFolder = publishedFolder(folder: folder, outputFolder: outputFolder, locale: locale)
         into[locale] = i18n.shouldPrefix(locale: locale) ? Path(locale) + localizedFolder : localizedFolder
       }
 
@@ -155,6 +168,7 @@ public class StepBuilder: @unchecked Sendable {
         let localeBuilder = StepBuilder(
           files: files,
           workingPath: workingPath,
+          outputWorkingPath: outputWorkingPath,
           i18nConfig: i18nConfig,
           locale: locale
         )
@@ -183,12 +197,8 @@ public class StepBuilder: @unchecked Sendable {
     // When locale-scoped, the read folder includes the locale prefix
     let readFolder = locale.map { Path($0) + effectiveFolder } ?? effectiveFolder
 
-    // Compute the output prefix: locale prefix (if needed) + the folder this step
-    // publishes under, which is `outputFolder` if the caller named one, then the
-    // localized folder name, then the folder it reads from.
-    let publishedFolder = outputFolder
-      ?? locale.map { localizedOutputFolder(for: $0, contentFolder: effectiveFolder) }
-      ?? effectiveFolder
+    // Compute the output prefix: locale prefix (if needed) + the folder this step publishes under
+    let publishedFolder = publishedFolder(folder: folder, outputFolder: outputFolder, locale: locale)
     let outputPrefix: Path = if let locale, let i18n = i18nConfig, i18n.shouldPrefix(locale: locale) {
       Path(locale) + publishedFolder
     } else {
@@ -213,6 +223,7 @@ public class StepBuilder: @unchecked Sendable {
         let child = StepBuilder(
           files: files,
           workingPath: subFolderPath,
+          outputWorkingPath: publishedFolder + Path(subFolderPath.lastComponent),
           i18nConfig: i18nConfig,
           locale: locale
         )
