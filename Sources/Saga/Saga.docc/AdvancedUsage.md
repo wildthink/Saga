@@ -128,6 +128,29 @@ Not all content lives on disk. The ``StepBuilder/register(metadata:fetch:cacheKe
 > Tip: See <doc:FetchingFromAPIs> for a complete example fetching GitHub repositories and rendering them as portfolio pages.
 
 
+## Publishing a folder under a different name
+
+By default, a step publishes its items under the same folder name it reads them from. Pass `outputFolder:` to publish under another name, without renaming the content folder:
+
+```swift
+.register(
+  folder: "articles",
+  outputFolder: "writing",
+  metadata: ArticleMetadata.self,
+  readers: [.parsleyMarkdownReader],
+  writers: [
+    .itemWriter(swim(renderArticle)),
+    .listWriter(swim(renderArticles)),
+    .tagWriter(swim(renderTag), tags: \.metadata.tags),
+  ]
+)
+```
+
+This reads `content/articles/` and writes `deploy/writing/<slug>/`, `deploy/writing/index.html` and `deploy/writing/tag/<tag>/`. Item URLs, list pages and tag pages all move together, so links between them keep working. An item's `relativeSource` still points at `articles/`.
+
+The output folder is always relative to the output root: `"/writing"` and `"writing"` mean the same thing, and `""` publishes at the root. It can have more than one component, such as `"blog/archive"`. Nested substeps publish under it too, unless they pass an `outputFolder:` of their own. With i18n enabled, the locale prefix still applies, and `outputFolder` takes precedence over `localizedOutputFolders` for the same folder (see <doc:Internationalization>).
+
+
 ## Nested subfolder processing
 
 When you have content organized into subfolders and want each subfolder processed independently, with its own scoped `items` array, `previous`/`next` navigation, and writers, use the `nested:` parameter. Each subfolder gets its own processing scope, so writers and navigation stay within that subfolder.
